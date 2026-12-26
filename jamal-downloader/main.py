@@ -140,7 +140,8 @@ def main(page: ft.Page):
             try:
                 ydl_opts = {
                     "format": selected_format,
-                    "outtmpl": "/storage/emulated/0/Download/%(title)s.%(ext)s",
+                    "outtmpl": "/storage/emulated/0/Download/Jamal_%(id)s.%(ext)s",
+                    "restrictfilenames": True,
                     "progress_hooks": [progress_hook],
                     "quiet": True,
                     "no_warnings": True,
