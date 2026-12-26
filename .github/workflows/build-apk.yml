@@ -27,8 +27,8 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.27.4'
           channel: 'stable'
-
       - name: Install Flet and dependencies
         run: |
           sudo apt-get update
