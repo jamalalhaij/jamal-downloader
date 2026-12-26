@@ -1,196 +1,184 @@
+import threading
 import flet as ft
 import yt_dlp
-import threading
-import os
-
-# مجلد الحفظ
-DOWNLOAD_DIR = "/storage/emulated/0/Download/Videos"
-if not os.path.exists(DOWNLOAD_DIR):
-    DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "Videos")
-    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 
 def main(page: ft.Page):
-    page.title = "محمّل جمال نت"
+    page.title = "Jamal Downloader"
     page.rtl = True
     page.theme_mode = ft.ThemeMode.DARK
-    page.vertical_alignment = ft.MainAxisAlignment.START
     page.padding = 20
     page.scroll = ft.ScrollMode.AUTO
 
+    # ===== العناصر =====
     url_input = ft.TextField(
-        label="رابط الفيديو (يوتيوب أو فيسبوك)",
-        hint_text="https://...",
-        prefix_icon=ft.icons.LINK,
-        border_radius=12,
+        label="رابط الفيديو (YouTube / Facebook)",
+        hint_text="الصق الرابط هنا...",
+        prefix_icon="link",
+        expand=True,
     )
 
+    status_text = ft.Text(
+        "جاهز للتحميل...",
+        size=14,
+        color="grey",
+    )
+
+    progress_bar = ft.ProgressBar(value=0, visible=False)
     formats_dropdown = ft.Dropdown(
         label="اختر الجودة",
-        hint_text="اضغط 'جلب الجودات' أولاً",
+        hint_text="اضغط على جلب الجودات أولاً",
+        options=[],
         visible=False,
-        border_radius=12,
+        expand=True,
     )
-
-    status_text = ft.Text("جاهز للتحميل...", size=14, color=ft.colors.GREY_400)
-    progress_bar = ft.ProgressBar(value=0, visible=False, color=ft.colors.BLUE_ACCENT)
 
     download_btn = ft.ElevatedButton(
-        text="بدء التحميل",
-        icon=ft.icons.DOWNLOAD,
+        "تحميل الفيديو",
+        icon="download",
         visible=False,
-        width=float("inf"),
-        height=48,
-        style=ft.ButtonStyle(
-            bgcolor=ft.colors.GREEN_700,
-            color=ft.colors.WHITE,
-            shape=ft.RoundedRectangleBorder(radius=12),
-        ),
+        on_click=lambda e: start_download(),
     )
 
+    # ===== دالة تحديث شريط التقدم =====
+    def progress_hook(d):
+        if d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            downloaded = d.get("downloaded_bytes", 0)
+            if total > 0:
+                progress_bar.value = downloaded / total
+                percent = (downloaded / total) * 100
+                status_text.value = f"جاري التحميل... {percent:.1f}%"
+            else:
+                status_text.value = "جاري التحميل..."
+            page.update()
+        elif d["status"] == "finished":
+            progress_bar.value = 1
+            status_text.value = "اكتمل التحميل بنجاح!"
+            page.update()
+
+    # ===== جلب الجودات =====
     def fetch_formats(e):
         url = url_input.value.strip()
         if not url:
-            status_text.value = "⚠️ الرجاء وضع رابط الفيديو أولاً."
-            status_text.color = ft.colors.AMBER
+            status_text.value = "يرجى إدخال رابط الفيديو أولاً."
+            status_text.color = "red"
             page.update()
             return
 
-        status_text.value = "⏳ جاري جلب الجودات المتاحة..."
-        status_text.color = ft.colors.BLUE_300
-        formats_dropdown.visible = False
+        fetch_btn.disabled = True
         download_btn.visible = False
+        formats_dropdown.visible = False
+        progress_bar.visible = True
+        progress_bar.value = None
+        status_text.value = "جاري جلب الجودات المتاحة..."
+        status_text.color = "amber"
         page.update()
 
         def worker():
             try:
-                ydl_opts = {"quiet": True, "no_warnings": True}
+                ydl_opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                }
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(url, download=False)
                     formats = info.get("formats", [])
 
                 options = [
-                    ft.dropdown.Option(key="mp3", text="🎵 صوت فقط (MP3)")
+                    ft.dropdown.Option(key="best", text="أفضل جودة متاحة (فيديو + صوت)"),
+                    ft.dropdown.Option(key="bestaudio/best", text="صوت فقط (MP3 / M4A)"),
                 ]
+
                 seen = set()
-
                 for f in formats:
-                    ext = f.get("ext")
                     height = f.get("height")
-                    vcodec = f.get("vcodec")
-                    fid = f.get("format_id")
-
-                    if vcodec != "none" and height and ext in ["mp4", "webm"]:
-                        label = f"🎬 {height}p ({ext}) - ID: {fid}"
+                    ext = f.get("ext", "")
+                    fid = f.get("format_id", "")
+                    vcodec = f.get("vcodec", "none")
+                    if height and vcodec != "none" and ext in ("mp4", "webm"):
+                        label = f"{height}p ({ext})"
                         if label not in seen:
                             seen.add(label)
-                            options.append(ft.dropdown.Option(key=fid, text=label))
+                            options.append(
+                                ft.dropdown.Option(
+                                    key=f"{fid}+bestaudio/best",
+                                    text=label,
+                                )
+                            )
 
                 formats_dropdown.options = options
-                formats_dropdown.value = options[1].key if len(options) > 1 else "mp3"
+                formats_dropdown.value = "best"
                 formats_dropdown.visible = True
                 download_btn.visible = True
-                status_text.value = f"✅ تم العثور على الفيديو: {info.get('title', '')[:40]}..."
-                status_text.color = ft.colors.GREEN_400
-            except Exception as err:
-                status_text.value = f"❌ خطأ: {str(err)[:100]}"
-                status_text.color = ft.colors.RED_400
-            page.update()
+                status_text.value = f"تم العثور على: {info.get('title', 'فيديو')}"
+                status_text.color = "green"
+            except Exception as ex:
+                status_text.value = f"خطأ أثناء جلب الجودات: {ex}"
+                status_text.color = "red"
+            finally:
+                fetch_btn.disabled = False
+                progress_bar.visible = False
+                page.update()
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def progress_hook(d):
-        if d["status"] == "downloading":
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 1
-            downloaded = d.get("downloaded_bytes", 0)
-            pct = downloaded / total
-            progress_bar.value = pct
-            status_text.value = f"⬇️ جاري التحميل... {pct * 100:.1f}%"
-            page.update()
-        elif d["status"] == "finished":
-            progress_bar.value = 1
-            status_text.value = "⚙️ جاري دمج الصوت والفيديو..."
-            page.update()
-
-    def start_download(e):
+    # ===== بدء التحميل =====
+    def start_download():
         url = url_input.value.strip()
-        choice = formats_dropdown.value
-        if not url or not choice:
-            return
+        selected_format = formats_dropdown.value or "best"
 
+        download_btn.disabled = True
+        fetch_btn.disabled = True
         progress_bar.visible = True
         progress_bar.value = 0
-        download_btn.disabled = True
-        status_text.value = "🚀 بدء التحميل..."
+        status_text.value = "جاري بدء التحميل..."
+        status_text.color = "amber"
         page.update()
 
         def worker():
             try:
-                if choice == "mp3":
-                    ydl_opts = {
-                        "format": "bestaudio/best",
-                        "outtmpl": os.path.join(DOWNLOAD_DIR, "%(title)s.%(ext)s"),
-                        "postprocessors": [
-                            {
-                                "key": "FFmpegExtractAudio",
-                                "preferredcodec": "mp3",
-                                "preferredquality": "192",
-                            }
-                        ],
-                        "progress_hooks": [progress_hook],
-                    }
-                else:
-                    ydl_opts = {
-                        "format": f"{choice}+bestaudio/{choice}",
-                        "merge_output_format": "mp4",
-                        "outtmpl": os.path.join(DOWNLOAD_DIR, "%(title)s.%(ext)s"),
-                        "progress_hooks": [progress_hook],
-                    }
-
+                ydl_opts = {
+                    "format": selected_format,
+                    "outtmpl": "/storage/emulated/0/Download/%(title)s.%(ext)s",
+                    "progress_hooks": [progress_hook],
+                    "quiet": True,
+                    "no_warnings": True,
+                }
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     ydl.download([url])
 
-                status_text.value = f"✅ تم الحفظ في: {DOWNLOAD_DIR}"
-                status_text.color = ft.colors.GREEN_400
-            except Exception as err:
-                status_text.value = f"❌ فشل التحميل: {str(err)[:100]}"
-                status_text.color = ft.colors.RED_400
+                status_text.value = "تم الحفظ في مجلد Download بنجاح!"
+                status_text.color = "green"
+            except Exception as ex:
+                status_text.value = f"فشل التحميل: {ex}"
+                status_text.color = "red"
             finally:
                 download_btn.disabled = False
+                fetch_btn.disabled = False
                 page.update()
 
         threading.Thread(target=worker, daemon=True).start()
 
     fetch_btn = ft.ElevatedButton(
-        text="جلب الجودات",
-        icon=ft.icons.SEARCH,
+        "جلب الجودات",
+        icon="search",
         on_click=fetch_formats,
-        width=float("inf"),
-        height=48,
-        style=ft.ButtonStyle(
-            bgcolor=ft.colors.BLUE_700,
-            color=ft.colors.WHITE,
-            shape=ft.RoundedRectangleBorder(radius=12),
-        ),
     )
 
-    download_btn.on_click = start_download
-
+    # ===== ترتيب الواجهة =====
     page.add(
-        ft.Text("محمّل الفيديوهات (Flet)", size=24, weight=ft.FontWeight.BOLD),
-        ft.Text("يدعم يوتيوب وفيسبوك مع اختيار الجودة أو MP3", size=13, color=ft.colors.GREY_400),
-        ft.Divider(height=15, color=ft.colors.TRANSPARENT),
+        ft.Text("Jamal Downloader", size=24, weight=ft.FontWeight.BOLD),
+        ft.Text("تحميل فيديوهات YouTube و Facebook بسهولة", size=13, color="grey"),
+        ft.Divider(),
         url_input,
-        ft.Container(height=6),
         fetch_btn,
-        ft.Container(height=10),
-        formats_dropdown,
-        ft.Container(height=10),
-        download_btn,
-        ft.Container(height=15),
         progress_bar,
         status_text,
+        formats_dropdown,
+        download_btn,
     )
 
 
-ft.run(main)
+if __name__ == "__main__":
+    ft.run(main)
